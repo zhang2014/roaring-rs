@@ -1,5 +1,5 @@
 mod array_store;
-mod bitmap_store;
+pub(crate) mod bitmap_store;
 
 use alloc::vec;
 use core::mem;

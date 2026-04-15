@@ -10,6 +10,7 @@ use alloc::borrow::Cow;
 use crate::{MultiOps, RoaringBitmap};
 
 use super::{container::Container, store::Store};
+use super::store::bitmap_store::{key, bit};
 
 #[cfg(not(feature = "std"))]
 use alloc::vec::Vec;
@@ -228,12 +229,12 @@ fn try_multi_or_owned<E>(
     };
 
     for bitmap in start.map(Ok).chain(iter) {
-        merge_container_owned(&mut containers, bitmap?.containers, BitOrAssign::bitor_assign);
+        merge_container_owned(&mut containers, bitmap?.containers, lazy_bitor_assign);
     }
 
     containers.retain_mut(|container| {
         if !container.is_empty() {
-            container.ensure_correct_store();
+            repair_container(container);
             true
         } else {
             false
@@ -241,6 +242,35 @@ fn try_multi_or_owned<E>(
     });
 
     Ok(RoaringBitmap { containers })
+}
+
+/// Lazy OR: skips cardinality tracking. Caller must call repair_container after.
+fn lazy_bitor_assign(lhs: &mut Store, rhs: Store) {
+    match (&*lhs, &rhs) {
+        (Store::Bitmap(_), Store::Bitmap(_)) => {
+            if let (Store::Bitmap(bits1), Store::Bitmap(bits2)) = (lhs, &rhs) {
+                for (a, &b) in bits1.bits.iter_mut().zip(bits2.bits.iter()) {
+                    *a |= b;
+                }
+            }
+        }
+        (Store::Bitmap(_), Store::Array(_)) => {
+            if let (Store::Bitmap(bits1), Store::Array(arr)) = (lhs, &rhs) {
+                for &index in arr.iter() {
+                    bits1.bits[key(index)] |= 1 << bit(index);
+                }
+            }
+        }
+        _ => BitOrAssign::bitor_assign(lhs, rhs),
+    }
+}
+
+/// Repair container after lazy operations: recompute cardinality + ensure correct store type.
+fn repair_container(container: &mut Container) {
+    if let Store::Bitmap(ref mut bits) = container.store {
+        bits.len = bits.bits.iter().map(|v| v.count_ones() as u64).sum();
+    }
+    container.ensure_correct_store();
 }
 
 #[inline]
