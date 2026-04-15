@@ -17,8 +17,8 @@ pub const BITMAP_BYTES: usize = BITMAP_LENGTH * 8;
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct BitmapStore {
-    len: u64,
-    bits: Box<[u64; BITMAP_LENGTH]>,
+    pub(crate) len: u64,
+    pub(crate) bits: Box<[u64; BITMAP_LENGTH]>,
 }
 
 impl BitmapStore {
