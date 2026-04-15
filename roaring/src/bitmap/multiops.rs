@@ -249,15 +249,45 @@ fn lazy_bitor_assign(lhs: &mut Store, rhs: Store) {
     match (&*lhs, &rhs) {
         (Store::Bitmap(_), Store::Bitmap(_)) => {
             if let (Store::Bitmap(bits1), Store::Bitmap(bits2)) = (lhs, &rhs) {
-                for (a, &b) in bits1.bits.iter_mut().zip(bits2.bits.iter()) {
-                    *a |= b;
+                #[cfg(feature = "simd")]
+                {
+                    use core::simd::u64x4;
+                    let lhs_chunks = bits1.bits.chunks_exact_mut(4);
+                    let rhs_chunks = bits2.bits.chunks_exact(4);
+                    for (a, b) in lhs_chunks.zip(rhs_chunks) {
+                        let va = u64x4::from_slice(a);
+                        let vb = u64x4::from_slice(b);
+                        (va | vb).copy_to_slice(a);
+                    }
+                }
+                #[cfg(not(feature = "simd"))]
+                {
+                    for (a, &b) in bits1.bits.iter_mut().zip(bits2.bits.iter()) {
+                        *a |= b;
+                    }
                 }
             }
         }
         (Store::Bitmap(_), Store::Array(_)) => {
             if let (Store::Bitmap(bits1), Store::Array(arr)) = (lhs, &rhs) {
-                for &index in arr.iter() {
-                    bits1.bits[key(index)] |= 1 << bit(index);
+                let slice = arr.as_slice();
+                let chunks = slice.chunks_exact(4);
+                let remainder = chunks.remainder();
+                for chunk in chunks {
+                    let (i0, i1, i2, i3) = (
+                        chunk[0] as usize,
+                        chunk[1] as usize,
+                        chunk[2] as usize,
+                        chunk[3] as usize,
+                    );
+                    bits1.bits[i0 >> 6] |= 1u64 << (i0 & 63);
+                    bits1.bits[i1 >> 6] |= 1u64 << (i1 & 63);
+                    bits1.bits[i2 >> 6] |= 1u64 << (i2 & 63);
+                    bits1.bits[i3 >> 6] |= 1u64 << (i3 & 63);
+                }
+                for &index in remainder {
+                    let i = index as usize;
+                    bits1.bits[i >> 6] |= 1u64 << (i & 63);
                 }
             }
         }
